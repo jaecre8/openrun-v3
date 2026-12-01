@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../app_services.dart';
 import '../models/alert_rule.dart';
 import '../theme.dart';
+import 'main_shell.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -36,6 +38,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 
   static String _hourLabel(int h) => h < 12 ? '오전 ${h == 0 ? 12 : h}시' : '오후 ${h == 12 ? 12 : h - 12}시';
+
+  bool _deleting = false;
+
+  Future<void> _confirmDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('내 데이터를 삭제할까요?'),
+        content: const Text('서버에 저장된 알림 조건, 받은 알림 기록, 찜한 딜, 추적 상품, 푸시 설정이 모두 지워지고 되돌릴 수 없어요.\n\n'
+            '앱을 삭제하는 것만으로는 서버 데이터가 지워지지 않아요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('삭제', style: TextStyle(color: AppColors.main))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _deleting = true);
+    try {
+      await _repo.deleteAllData();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('삭제하지 못했어요. 잠시 후 다시 시도해 주세요.')));
+      return;
+    }
+    // The old account is gone, so every tab's listeners must restart under a fresh anonymous user.
+    Get.offAll(() => const MainShell());
+    Get.showSnackbar(const GetSnackBar(message: '내 데이터를 모두 삭제했어요.', duration: Duration(seconds: 3)));
+  }
 
   Future<void> _sendTest() async {
     setState(() => _testing = true);
@@ -114,6 +147,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : const Icon(Icons.chevron_right),
                   onTap: _testing ? null : _sendTest,
                 ),
+              const _Section('내 데이터'),
+              ListTile(
+                tileColor: Colors.white,
+                title: const Text('내 데이터 삭제'),
+                subtitle: const Text('알림 조건·받은 알림·찜·추적 상품·푸시 설정을 서버에서 지워요'),
+                trailing: _deleting
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.chevron_right),
+                onTap: _deleting ? null : _confirmDelete,
+              ),
               const _Section('정보'),
               const ListTile(
                 tileColor: Colors.white,

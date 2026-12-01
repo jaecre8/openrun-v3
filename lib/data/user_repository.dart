@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/alert_rule.dart';
@@ -21,6 +22,10 @@ abstract class UserRepository {
   Future<void> saveSettings(PushSettings settings);
   Future<void> addFcmToken(String token);
   Future<int> sendTestPush();
+
+  /// Deletes everything stored for this user on the server (alert rules, alert history,
+  /// 찜, 추적 상품, push token and settings) and the anonymous account itself.
+  Future<void> deleteAllData();
 
   /// 찜한 딜, newest first (snapshots of the deals when saved).
   Stream<List<Deal>> watchFavorites();
@@ -116,6 +121,27 @@ class FirestoreUserRepository implements UserRepository {
         'fcmTokens': FieldValue.arrayUnion([token]),
         'lastSeenAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+
+  @override
+  Future<void> deleteAllData() async {
+    final doc = await _userDoc();
+    for (final sub in ['alerts', 'sent', 'favorites', 'tracked']) {
+      final snap = await doc.collection(sub).get();
+      for (var i = 0; i < snap.docs.length; i += 400) {
+        final batch = _db.batch();
+        for (final d in snap.docs.skip(i).take(400)) {
+          batch.delete(d.reference);
+        }
+        await batch.commit();
+      }
+    }
+    await doc.delete();
+    try {
+      // ignore: deprecated_member_use
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (_) {}
+    await _auth.currentUser?.delete();
+  }
 
   @override
   Stream<List<Deal>> watchFavorites() async* {
@@ -237,6 +263,18 @@ class LocalUserRepository implements UserRepository {
 
   @override
   Future<int> sendTestPush() async => 0;
+
+  @override
+  Future<void> deleteAllData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_rulesKey);
+    await prefs.remove(_settingsKey);
+    _rules.add(const []);
+    _favorites.clear();
+    _tracked.clear();
+    _favStream.add(const []);
+    _trackStream.add(const []);
+  }
 
   // Favorites and tracked products stay in memory in the offline fixture mode.
   final List<Deal> _favorites = [];
